@@ -1,0 +1,179 @@
+---
+alwaysApply: true
+---
+
+# CAZZ Email Assistant — Project Rules
+
+## Product Scope
+
+Production-grade AI Email Assistant for ~10,000 users.
+
+**Stack:** Node.js, Express, TypeScript, MongoDB Atlas, Redis, BullMQ, Socket.IO, Gmail API, Microsoft Graph API, OpenAI, JWT, Google OAuth, Microsoft OAuth.
+
+---
+
+## Folder Structure (Layered — Mandatory)
+
+Match Inventory Management conventions. Domain files are mirrored across layers (not feature folders).
+
+```
+src/
+├── config/           # env.ts, db.ts
+├── constants/        # collections.ts, info-messages.ts
+├── types/            # enums.ts
+├── interfaces/       # {domain}-interface.ts
+├── models/           # {domain}-model.ts
+├── dtos/             # {domain}-dto.ts, base-dto.ts
+├── validations/      # Joi schemas (when routes exist)
+├── services/         # static service classes
+├── controllers/      # HTTP handlers
+├── routes/           # Express routers
+├── middlewares/      # auth, validation, errors
+└── utils/            # ResponseUtil, ErrorHandler, dto-mapper, errors-utils
+```
+
+API prefix when routes exist: `/api/v1/...`
+
+---
+
+## Naming Conventions
+
+| Item | Convention | Example |
+|------|------------|---------|
+| Files | kebab-case + role suffix | `connected-account-model.ts`, `user-dto.ts` |
+| Classes | PascalCase | `UserService`, `UserResponseDto` |
+| Models | `{Domain}Model` | `ConnectedAccountModel` |
+| Collections | snake_case via `COLLECTIONS` | `connected_account` |
+| Request interfaces | `{Domain}Create` / `Update` / `Query` | `ConnectedAccountCreate` |
+| Document interfaces | `{Domain}` (no `I` prefix) | `User`, `ConnectedAccount` |
+| DTOs | `{Domain}ResponseDto` | `UserResponseDto` |
+| Joi schemas | `create{Domain}Schema` | `createConnectedAccountSchema` |
+| Error codes | `CAZZ-4xxxx` / `CAZZ-5xxxx` | `CAZZ-40001` |
+
+---
+
+## DTO Rules
+
+1. Every API response entity goes through a DTO — never return raw Mongoose docs.
+2. Extend `BaseDto` (`_id` → `id`, exclude `__v`).
+3. Use `@Expose()` on every public field; map via `toDto` / `toDtoList` with `excludeExtraneousValues: true`.
+4. **Never** expose `encryptedAccessToken`, `encryptedRefreshToken`, or any provider secrets.
+5. Nested objects use nested DTO classes with `@Type(() => NestedDto)`.
+
+---
+
+## Index Rules (Mandatory)
+
+1. **Named indexes only.** Every `schema.index(...)` MUST include `{ name: '...' }`.
+2. **Pattern:** `idx_{collection}_{fields}_{suffix}`  
+   Examples: `idx_user_email_unique`, `idx_email_message_account_received_desc`
+3. **Only required indexes.** Add an index only for a concrete unique constraint, query, or TTL need. No speculative indexes.
+4. Prefer compound indexes that match query shape over many single-field indexes.
+5. Do not duplicate coverage with both field-level `index: true` and a separate compound unless uniqueness differs.
+6. TTL indexes need an explicit name plus `expireAfterSeconds`.
+7. One-line comment above each index explaining the query/constraint it serves.
+
+```typescript
+// GOOD
+// List connected accounts for a user filtered by status
+schema.index({ userId: 1, status: 1 }, { name: 'idx_connected_account_user_status' });
+
+// BAD — unnamed
+schema.index({ userId: 1, status: 1 });
+```
+
+---
+
+## Service / Controller / Response
+
+```typescript
+export class UserService {
+  static async create(data: UserCreate): Promise<User> {
+    try {
+      // validate → business logic → DB
+      return user;
+    } catch (error) {
+      ErrorHandler.handleServiceError(error, {
+        serviceName: 'UserService',
+        method: 'create',
+      });
+    }
+  }
+}
+
+// Controller
+const result = await UserService.create(data);
+const dto = toDto(UserResponseDto, result);
+res.status(201).json(ResponseUtil.success(INFO_MESSAGES.USER.CREATED, dto));
+```
+
+Success: `{ success, message, data, timestamp }`  
+Error: `{ code, description, timestamp }`
+
+---
+
+## Validation
+
+Use **Joi** (not Zod). Middleware: `validateRequest` / `validateQuery` / `validateParams` with `stripUnknown: true`, `abortEarly: false`.
+
+---
+
+## OAuth & Security
+
+1. Never return provider tokens in API responses.
+2. Encrypt tokens at rest — field names `encryptedAccessToken`, `encryptedRefreshToken`.
+3. Validate webhook signatures (Pub/Sub / Graph).
+4. Authorization code flow with PKCE for SPAs; backend callback for server flow.
+5. `User` has no `googleId` or token fields — identity ≠ connected accounts.
+6. Never auto-merge identities by email alone; require authenticated account-linking.
+
+---
+
+## Sync Rules
+
+1. Incremental sync: Gmail `history.list`, Graph `delta` queries.
+2. `pageToken` ≠ `historyId` / `deltaLink`.
+3. Do not update durable cursor until sync completes successfully.
+4. Authoritative cursor on `ConnectedAccount.syncState`; `SyncJob.checkpoint` is a start snapshot.
+5. Use typed checkpoint subdocuments — no generic `Mixed` cursor fields.
+6. No Gmail/Graph API calls outside dedicated provider modules under sync (when added).
+
+---
+
+## Code Quality
+
+- Simplicity first; max ~50 lines per function.
+- Async/await consistently.
+- No `any` without justification.
+- No `console.log` in production paths once a logger exists (temporary `console.error` in ErrorHandler is acceptable until logger middleware lands).
+- Interface-first: interfaces must match schema/DTO field names exactly.
+
+---
+
+## Teaching Mode
+
+1. Explain concepts before coding.
+2. Explain why this pattern over alternatives.
+3. Show architecture fit and execution flow.
+4. Teach new concepts (OAuth, BullMQ, Redis, JWT, WebSockets, Embeddings) before using them.
+
+---
+
+## Module Delivery Checklist
+
+After each feature module, provide:
+
+- What was built and why it works
+- How it communicates with other modules
+- Suggested improvements
+- Folder changes, files created/modified, API endpoints, DB changes, testing checklist
+
+---
+
+## Out of Scope Until Needed
+
+- Express app/server (until M1 API)
+- Redis/BullMQ (until queue module)
+- Socket.IO (until realtime)
+- OpenAI (until AI module)
+- Full email body storage (until content module)
