@@ -1,10 +1,15 @@
 import mongoose, { Model, Schema } from 'mongoose';
 import { COLLECTIONS } from '../constants/collections';
+import { EmailAttachment } from '../interfaces/email-attachment-interface';
 import {
   EmailHeaders,
   EmailMessage,
   EmailParticipant,
 } from '../interfaces/email-message-interface';
+import {
+  EMAIL_IMPORTANCE_VALUES,
+  EmailImportance,
+} from '../types/enums';
 
 const participantSubdocSchema = new Schema<EmailParticipant>(
   {
@@ -27,8 +32,20 @@ const headersSubdocSchema = new Schema<EmailHeaders>(
   { _id: false }
 );
 
+const attachmentSubdocSchema = new Schema<EmailAttachment>(
+  {
+    providerAttachmentId: { type: String, required: true },
+    filename: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    sizeBytes: { type: Number, required: true, min: 0 },
+    isInline: { type: Boolean, default: false },
+    contentId: { type: String },
+  },
+  { _id: false }
+);
+
 /**
- * EmailMessage schema — metadata only for MVP.
+ * EmailMessage schema — metadata during sync; body cached lazily on open.
  */
 const emailMessageSchema = new Schema<EmailMessage>(
   {
@@ -73,6 +90,10 @@ const emailMessageSchema = new Schema<EmailMessage>(
       type: String,
       default: '',
     },
+    bodyPreview: {
+      type: String,
+      default: '',
+    },
     receivedAt: {
       type: Date,
       required: true,
@@ -88,6 +109,15 @@ const emailMessageSchema = new Schema<EmailMessage>(
       type: Boolean,
       default: false,
     },
+    starred: {
+      type: Boolean,
+      default: false,
+    },
+    importance: {
+      type: String,
+      enum: EMAIL_IMPORTANCE_VALUES,
+      default: EmailImportance.NORMAL,
+    },
     hasAttachments: {
       type: Boolean,
       default: false,
@@ -95,6 +125,19 @@ const emailMessageSchema = new Schema<EmailMessage>(
     headers: {
       type: headersSubdocSchema,
       default: () => ({}),
+    },
+    attachments: {
+      type: [attachmentSubdocSchema],
+      default: [],
+    },
+    bodyHtml: {
+      type: String,
+    },
+    bodyText: {
+      type: String,
+    },
+    bodyFetchedAt: {
+      type: Date,
     },
     isDeleted: {
       type: Boolean,
@@ -126,6 +169,12 @@ emailMessageSchema.index(
 emailMessageSchema.index(
   { connectedAccountId: 1, receivedAt: -1 },
   { name: 'idx_email_message_account_received_desc' }
+);
+
+// Thread messages + recompute aggregation
+emailMessageSchema.index(
+  { connectedAccountId: 1, conversationId: 1, receivedAt: 1 },
+  { name: 'idx_email_message_account_conversation_received_asc' }
 );
 
 export const EmailMessageModel: Model<EmailMessage> =

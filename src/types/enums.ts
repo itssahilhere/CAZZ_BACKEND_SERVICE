@@ -6,6 +6,11 @@ export enum Provider {
   MICROSOFT = 'microsoft',
 }
 
+export enum OAuthIntent {
+  LOGIN = 'login',
+  CONNECT = 'connect',
+}
+
 /**
  * User account status.
  */
@@ -114,6 +119,7 @@ export enum ClassificationSource {
 
 /** Array versions for Mongoose enum validation. */
 export const PROVIDER_VALUES = Object.values(Provider);
+export const OAUTH_INTENT_VALUES = Object.values(OAuthIntent);
 export const USER_STATUS_VALUES = Object.values(UserStatus);
 export const CONNECTED_ACCOUNT_STATUS_VALUES = Object.values(ConnectedAccountStatus);
 export const SYNC_STATE_VALUES = Object.values(SyncState);

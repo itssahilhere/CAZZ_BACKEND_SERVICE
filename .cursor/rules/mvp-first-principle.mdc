@@ -1,0 +1,47 @@
+---
+description: Prefer the simplest implementation that satisfies the current module; avoid future-only infrastructure
+alwaysApply: true
+---
+
+# MVP First Principle
+
+When multiple valid implementations exist:
+
+1. Prefer the simplest implementation that satisfies the **current module**.
+2. Avoid infrastructure required only for future features.
+3. Design extension points where appropriate, but do **not** implement future functionality.
+4. Optimize for readability, maintainability, and iterative development.
+5. Every abstraction must have a **current** purpose, not only a future possibility.
+
+Future scalability may influence the design, but must not unnecessarily increase the complexity of the current implementation.
+
+## Apply This By
+
+- Implementing only what the active module's acceptance criteria require
+- Preferring plain interfaces and small services over frameworks you will not use yet
+- Leaving clear seams (interfaces, named methods) for later modules without coding those modules
+- Rejecting "we'll need this for sync/queues/AI later" unless the current task cannot ship without it
+
+## Examples
+
+```text
+✅ GOOD — Current module is auth + mailboxes
+- Stateless JWT in an HttpOnly cookie
+- OAuthProvider interface with Google/Microsoft adapters used today
+- Encrypt provider refresh tokens at rest
+
+❌ BAD — Building ahead of need
+- Session collection + refresh-token rotation "for later hardening"
+- BullMQ/Redis workers before any sync job exists
+- Full Gmail History API client during the auth-only module
+```
+
+```text
+✅ GOOD — Extension without implementation
+export interface OAuthProvider {
+  exchangeCode(code: string, intent: OAuthIntent): Promise<OAuthTokens>;
+}
+
+❌ BAD — Abstraction with no current caller
+export abstract class BaseSyncEngine { /* unused until sync module */ }
+```

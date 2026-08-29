@@ -54,9 +54,3 @@ mongoose.connection.on('error', (err) => {
 mongoose.connection.on('disconnected', () => {
   console.log('Mongoose disconnected from MongoDB');
 });
-
-// Handle process termination gracefully
-process.on('SIGINT', async () => {
-  await disconnectDb();
-  process.exit(0);
-});

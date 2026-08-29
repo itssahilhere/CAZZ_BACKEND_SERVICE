@@ -44,9 +44,64 @@ export const ERROR_MESSAGES = {
       message: 'Prompt definition not found',
       status: 404,
     },
+    EMAIL_NOT_VERIFIED: {
+      code: 'CAZZ-40009',
+      message: 'OAuth provider email is not verified',
+      status: 400,
+    },
+    PROVIDER_REFRESH_TOKEN_MISSING: {
+      code: 'CAZZ-40010',
+      message: 'Provider did not return a refresh token; consent is required',
+      status: 400,
+    },
+    MAILBOX_NOT_FOUND: {
+      code: 'CAZZ-40401',
+      message: 'Connected mailbox not found',
+      status: 404,
+    },
+    IDENTITY_LINK_REQUIRED: {
+      code: 'CAZZ-40901',
+      message: 'Sign in first and explicitly link this provider identity',
+      status: 409,
+    },
+    IDENTITY_ALREADY_LINKED: {
+      code: 'CAZZ-40902',
+      message: 'This provider identity is linked to another user',
+      status: 409,
+    },
+    MAILBOX_ALREADY_CONNECTED: {
+      code: 'CAZZ-40903',
+      message: 'This mailbox is connected to another user',
+      status: 409,
+    },
+    SYNC_ALREADY_RUNNING: {
+      code: 'CAZZ-40904',
+      message: 'A sync is already running for this mailbox',
+      status: 409,
+    },
+    THREAD_NOT_FOUND: {
+      code: 'CAZZ-40402',
+      message: 'Email thread not found',
+      status: 404,
+    },
+    EMAIL_NOT_FOUND: {
+      code: 'CAZZ-40403',
+      message: 'Email message not found',
+      status: 404,
+    },
     UNAUTHORIZED: {
       code: 'CAZZ-40101',
       message: 'Unauthorized',
+      status: 401,
+    },
+    INVALID_TOKEN: {
+      code: 'CAZZ-40102',
+      message: 'Authentication token is invalid or expired',
+      status: 401,
+    },
+    INVALID_OAUTH_STATE: {
+      code: 'CAZZ-40103',
+      message: 'OAuth state is invalid or expired',
       status: 401,
     },
     FORBIDDEN: {
@@ -79,6 +134,31 @@ export const ERROR_MESSAGES = {
     AI_RESPONSE_SCHEMA_NOT_FOUND: {
       code: 'CAZZ-50005',
       message: 'No response schema registered for prompt type',
+      status: 500,
+    },
+    OAUTH_EXCHANGE_FAILED: {
+      code: 'CAZZ-50006',
+      message: 'OAuth code exchange failed',
+      status: 500,
+    },
+    OAUTH_USERINFO_FAILED: {
+      code: 'CAZZ-50007',
+      message: 'OAuth user information request failed',
+      status: 500,
+    },
+    TOKEN_DECRYPTION_FAILED: {
+      code: 'CAZZ-50008',
+      message: 'Stored provider token could not be decrypted',
+      status: 500,
+    },
+    OAUTH_REFRESH_FAILED: {
+      code: 'CAZZ-50009',
+      message: 'Provider access token refresh failed',
+      status: 500,
+    },
+    PROVIDER_API_ERROR: {
+      code: 'CAZZ-50010',
+      message: 'Email provider API request failed',
       status: 500,
     },
   },

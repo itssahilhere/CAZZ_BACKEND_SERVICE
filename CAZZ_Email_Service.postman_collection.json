@@ -1,0 +1,1814 @@
+{
+  "info": {
+    "_postman_id": "a1b2c3d4-e5f6-7890-abcd-cazz-email-canonical",
+    "name": "CAZZ Email Service API",
+    "description": "Canonical Postman suite for Auth, Mailboxes, Sync, and Thread-first Inbox.\n\n## CRITICAL: OAuth redirects\n- OAuth Start/Callback requests have **followRedirects: false**.\n- Do NOT use `curl --location` on `/auth/google` or `/mailboxes/*/connect`.\n- Start returns **302** + `Location` (Google/Microsoft) + `Set-Cookie: cazz_oauth_state`.\n- Following the redirect in curl/Postman yields provider HTML, not a JSON API response.\n\n## Manual OAuth steps\n1. Send **Start Google Login** (expect 302).\n2. Open collection variable `googleLoginAuthorizationUrl` in a browser and approve.\n3. Browser hits backend callback; that will fail cookie check in the browser — that is OK.\n4. Copy `code` from the browser address bar into `googleLoginCode`.\n5. Send **Complete Google Login** (Cookie supplies `cazz_oauth_state={{googleLoginState}}`).\n6. Repeat for mailbox connect with `googleMailbox*` variables (requires sessionToken).\n\n## Recommended run order\n00 Health → 01 Google Login → 02 Session → 03 Connect Gmail → 05 List Mailboxes → 06 Sync → 07 Threads → 08 Email Detail → 09 Negatives → 10 Cleanup (optional)\n\n## Auto-captured variables\n`sessionToken`, `userId`, `mailboxId`, `syncJobId`, `threadId`, `emailId`",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:4000",
+      "type": "string"
+    },
+    {
+      "key": "sessionToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "mailboxId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "syncJobId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "threadId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "emailId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "googleLoginAuthorizationUrl",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "googleLoginState",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "googleLoginCode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "googleMailboxAuthorizationUrl",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "googleMailboxState",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "googleMailboxCode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "microsoftLoginAuthorizationUrl",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "microsoftLoginState",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "microsoftLoginCode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "microsoftMailboxAuthorizationUrl",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "microsoftMailboxState",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "microsoftMailboxCode",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const baseUrl = pm.collectionVariables.get('baseUrl') || 'http://localhost:4000';",
+          "if (baseUrl.endsWith('/')) {",
+          "  pm.collectionVariables.set('baseUrl', baseUrl.slice(0, -1));",
+          "}"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('Response time under 30s', function () {",
+          "  pm.expect(pm.response.responseTime).to.be.below(30000);",
+          "});",
+          "if (!pm.variables.get('expectError')) {",
+          "  pm.test('No unexpected 5xx', function () {",
+          "    pm.expect(pm.response.code).to.be.below(500);",
+          "  });",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "00 - Health",
+      "description": "Verify the server is up.",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "description": "No auth. Expect 200 and data.status=ok."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "assertSuccessEnvelope(body);",
+                  "pm.test('Health payload', function () {",
+                  "  pm.expect(body.message).to.eql('Service is healthy');",
+                  "  pm.expect(body.data.status).to.eql('ok');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 - Google Login",
+      "description": "Application login. Do not follow redirects. Paste googleLoginCode after browser consent.",
+      "item": [
+        {
+          "name": "Start Google Login",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/google",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "google"
+              ]
+            },
+            "description": "Returns 302 to Google. Captures googleLoginAuthorizationUrl + googleLoginState from Set-Cookie (preferred) or Location. Open the authorization URL in a browser."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 302', function () { pm.response.to.have.status(302); });",
+                  "captureOAuthStart('accounts.google.com', 'googleLoginState', 'googleLoginAuthorizationUrl');",
+                  "pm.test('OAuth state cookie issued', function () {",
+                  "  pm.expect(extractCookieValue('cazz_oauth_state')).to.not.eql(null);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          }
+        },
+        {
+          "name": "Complete Google Login",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_oauth_state={{googleLoginState}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/google/callback?code={{googleLoginCode}}&state={{googleLoginState}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "google",
+                "callback"
+              ],
+              "query": [
+                {
+                  "key": "code",
+                  "value": "{{googleLoginCode}}"
+                },
+                {
+                  "key": "state",
+                  "value": "{{googleLoginState}}"
+                }
+              ]
+            },
+            "description": "MANUAL: set googleLoginCode first. Expect 302 to frontend + Set-Cookie cazz_token."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('googleLoginCode')) {",
+                  "  throw new Error('Set googleLoginCode from the browser callback URL before running Complete Google Login.');",
+                  "}",
+                  "if (!pm.collectionVariables.get('googleLoginState')) {",
+                  "  throw new Error('Run Start Google Login first to capture googleLoginState.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Redirects to frontend success', function () {",
+                  "  pm.response.to.have.status(302);",
+                  "  pm.expect(pm.response.headers.get('Location')).to.include('/auth/callback?success=true');",
+                  "});",
+                  "pm.test('JWT cookie issued securely', function () {",
+                  "  const token = captureAuthToken();",
+                  "  const setCookie = getSetCookies().toLowerCase();",
+                  "  pm.expect(setCookie).to.include('httponly');",
+                  "  pm.expect(setCookie).to.include('samesite=lax');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          }
+        },
+        {
+          "name": "Start Microsoft Login",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/microsoft",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "microsoft"
+              ]
+            },
+            "description": "Optional. Requires MICROSOFT_* env on server."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 302', function () { pm.response.to.have.status(302); });",
+                  "captureOAuthStart('login.microsoftonline.com', 'microsoftLoginState', 'microsoftLoginAuthorizationUrl');"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          }
+        },
+        {
+          "name": "Complete Microsoft Login",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_oauth_state={{microsoftLoginState}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/microsoft/callback?code={{microsoftLoginCode}}&state={{microsoftLoginState}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "microsoft",
+                "callback"
+              ],
+              "query": [
+                {
+                  "key": "code",
+                  "value": "{{microsoftLoginCode}}"
+                },
+                {
+                  "key": "state",
+                  "value": "{{microsoftLoginState}}"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('microsoftLoginCode')) {",
+                  "  throw new Error('Set microsoftLoginCode before Complete Microsoft Login.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Microsoft callback 302', function () { pm.response.to.have.status(302); });",
+                  "captureAuthToken();"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Session",
+      "description": "Authenticated session checks.",
+      "item": [
+        {
+          "name": "Get Current User (Me)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "me"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('sessionToken')) {",
+                  "  throw new Error('Missing sessionToken. Complete Google Login first.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "assertSuccessEnvelope(body);",
+                  "pm.test('Me payload', function () {",
+                  "  pm.expect(body.message).to.eql('User fetched successfully');",
+                  "  pm.expect(body.data.user.id).to.satisfy(isObjectId);",
+                  "  pm.expect(body.data.user.email).to.include('@');",
+                  "  pm.expect(body.data.mailboxCount).to.be.a('number');",
+                  "});",
+                  "pm.collectionVariables.set('userId', body.data.user.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Me Without Token (401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "me"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.variables.set('expectError', '1');",
+                  "pm.test('Unauthorized', function () { pm.response.to.have.status(401); });",
+                  "assertErrorEnvelope(pm.response.json());",
+                  "pm.test('Code', function () { pm.expect(pm.response.json().code).to.eql('CAZZ-40101'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Me Invalid Token (401)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token=invalid.jwt.token",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "me"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.variables.set('expectError', '1');",
+                  "pm.test('Invalid token', function () { pm.response.to.have.status(401); });",
+                  "pm.test('Code', function () { pm.expect(pm.response.json().code).to.eql('CAZZ-40102'); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 - Connect Gmail Mailbox",
+      "description": "Requires sessionToken. Capture googleMailboxCode after browser consent.",
+      "item": [
+        {
+          "name": "Start Gmail Mailbox Connect",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/mailboxes/google/connect",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "mailboxes",
+                "google",
+                "connect"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('sessionToken')) {",
+                  "  throw new Error('Missing sessionToken. Complete login first.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 302', function () { pm.response.to.have.status(302); });",
+                  "captureOAuthStart('accounts.google.com', 'googleMailboxState', 'googleMailboxAuthorizationUrl');",
+                  "pm.test('Gmail scope requested', function () {",
+                  "  pm.expect(pm.collectionVariables.get('googleMailboxAuthorizationUrl')).to.include('gmail');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          }
+        },
+        {
+          "name": "Complete Gmail Mailbox Connect",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_oauth_state={{googleMailboxState}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/mailboxes/google/callback?code={{googleMailboxCode}}&state={{googleMailboxState}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "mailboxes",
+                "google",
+                "callback"
+              ],
+              "query": [
+                {
+                  "key": "code",
+                  "value": "{{googleMailboxCode}}"
+                },
+                {
+                  "key": "state",
+                  "value": "{{googleMailboxState}}"
+                }
+              ]
+            },
+            "description": "MANUAL: set googleMailboxCode. Captures mailboxId from Location."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('googleMailboxCode')) {",
+                  "  throw new Error('Set googleMailboxCode from the browser callback URL.');",
+                  "}",
+                  "if (!pm.collectionVariables.get('googleMailboxState')) {",
+                  "  throw new Error('Run Start Gmail Mailbox Connect first.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 302', function () { pm.response.to.have.status(302); });",
+                  "const location = pm.response.headers.get('Location') || '';",
+                  "const mailboxMatch = location.match(/[?&]mailboxId=([^&]+)/);",
+                  "pm.test('Redirect identifies Google mailbox', function () {",
+                  "  pm.expect(location).to.include('connected=google');",
+                  "  pm.expect(mailboxMatch).to.not.eql(null);",
+                  "});",
+                  "if (mailboxMatch) {",
+                  "  pm.collectionVariables.set('mailboxId', decodeURIComponent(mailboxMatch[1]));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Connect Outlook Mailbox (optional)",
+      "description": "Requires sessionToken and Microsoft OAuth env.",
+      "item": [
+        {
+          "name": "Start Outlook Mailbox Connect",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/mailboxes/microsoft/connect",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "mailboxes",
+                "microsoft",
+                "connect"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('sessionToken')) {",
+                  "  throw new Error('Missing sessionToken.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 302', function () { pm.response.to.have.status(302); });",
+                  "captureOAuthStart('login.microsoftonline.com', 'microsoftMailboxState', 'microsoftMailboxAuthorizationUrl');"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          }
+        },
+        {
+          "name": "Complete Outlook Mailbox Connect",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_oauth_state={{microsoftMailboxState}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/mailboxes/microsoft/callback?code={{microsoftMailboxCode}}&state={{microsoftMailboxState}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "mailboxes",
+                "microsoft",
+                "callback"
+              ],
+              "query": [
+                {
+                  "key": "code",
+                  "value": "{{microsoftMailboxCode}}"
+                },
+                {
+                  "key": "state",
+                  "value": "{{microsoftMailboxState}}"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('microsoftMailboxCode')) {",
+                  "  throw new Error('Set microsoftMailboxCode before Complete Outlook Mailbox Connect.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 302', function () { pm.response.to.have.status(302); });",
+                  "const location = pm.response.headers.get('Location') || '';",
+                  "const mailboxMatch = location.match(/[?&]mailboxId=([^&]+)/);",
+                  "pm.test('Redirect identifies Microsoft mailbox', function () {",
+                  "  pm.expect(location).to.include('connected=microsoft');",
+                  "  pm.expect(mailboxMatch).to.not.eql(null);",
+                  "});",
+                  "if (mailboxMatch) {",
+                  "  pm.collectionVariables.set('mailboxId', decodeURIComponent(mailboxMatch[1]));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "protocolProfileBehavior": {
+            "followRedirects": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - List Mailboxes",
+      "description": "Refresh mailboxId. Do not disconnect here.",
+      "item": [
+        {
+          "name": "List Connected Mailboxes",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/mailboxes",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "mailboxes"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('sessionToken')) {",
+                  "  throw new Error('Missing sessionToken.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "assertSuccessEnvelope(body);",
+                  "pm.test('Safe mailbox list', function () {",
+                  "  pm.expect(body.message).to.eql('Connected accounts fetched successfully');",
+                  "  pm.expect(body.data).to.be.an('array');",
+                  "  const serialized = JSON.stringify(body);",
+                  "  pm.expect(serialized).to.not.include('encryptedAccessToken');",
+                  "  pm.expect(serialized).to.not.include('encryptedRefreshToken');",
+                  "});",
+                  "if (body.data.length > 0) {",
+                  "  const google = body.data.find(function (m) { return m.provider === 'google'; });",
+                  "  const chosen = google || body.data[0];",
+                  "  pm.collectionVariables.set('mailboxId', chosen.id);",
+                  "  pm.test('Mailbox shape', function () {",
+                  "    pm.expect(chosen.id).to.satisfy(isObjectId);",
+                  "    pm.expect(chosen.status).to.eql('active');",
+                  "    pm.expect(chosen.syncState).to.be.an('object');",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 - Email Sync",
+      "description": "Start sync then re-send Get Sync Status until completed/failed.",
+      "item": [
+        {
+          "name": "Start Mailbox Sync",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/mailboxes/{{mailboxId}}/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "mailboxes",
+                "{{mailboxId}}",
+                "sync"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('sessionToken')) {",
+                  "  throw new Error('Missing sessionToken.');",
+                  "}",
+                  "if (!pm.collectionVariables.get('mailboxId')) {",
+                  "  throw new Error('Missing mailboxId. Connect a mailbox or run List Connected Mailboxes.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Accepted 202', function () { pm.response.to.have.status(202); });",
+                  "const body = pm.response.json();",
+                  "assertSuccessEnvelope(body);",
+                  "pm.test('Sync start payload', function () {",
+                  "  pm.expect(body.message).to.eql('Mailbox sync started');",
+                  "  pm.expect(body.data.syncJobId).to.satisfy(isObjectId);",
+                  "  pm.expect(['queued', 'running']).to.include(body.data.status);",
+                  "});",
+                  "pm.collectionVariables.set('syncJobId', body.data.syncJobId);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Sync Status",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/mailboxes/{{mailboxId}}/sync-status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "mailboxes",
+                "{{mailboxId}}",
+                "sync-status"
+              ]
+            },
+            "description": "Poll every 2–3s until status is completed or failed. Re-send this request manually."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('mailboxId')) {",
+                  "  throw new Error('Missing mailboxId.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "assertSuccessEnvelope(body);",
+                  "pm.test('Sync status payload', function () {",
+                  "  pm.expect(body.message).to.eql('Sync status fetched successfully');",
+                  "  pm.expect(body.data).to.include.keys('status', 'totalEmails', 'syncedEmails');",
+                  "  pm.expect(['queued', 'running', 'completed', 'failed', 'idle', 'cancelled']).to.include(body.data.status);",
+                  "  pm.expect(body.data.totalEmails).to.be.a('number').and.at.least(1);",
+                  "  pm.expect(body.data.syncedEmails).to.be.a('number').and.at.least(0);",
+                  "});",
+                  "if (body.data.syncJobId) {",
+                  "  pm.collectionVariables.set('syncJobId', body.data.syncJobId);",
+                  "}",
+                  "if (body.data.status === 'queued' || body.data.status === 'running') {",
+                  "  console.log('Sync still in progress (' + body.data.status + '). Re-send Get Sync Status.');",
+                  "}",
+                  "if (body.data.status === 'failed' && body.data.error) {",
+                  "  console.warn('Sync failed:', body.data.error);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Start Sync Concurrent Conflict",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/mailboxes/{{mailboxId}}/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "mailboxes",
+                "{{mailboxId}}",
+                "sync"
+              ]
+            },
+            "description": "Send immediately after Start Mailbox Sync while still running."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.variables.set('expectError', '1');",
+                  "pm.test('409 while running or 202 if prior finished', function () {",
+                  "  pm.expect([202, 409]).to.include(pm.response.code);",
+                  "});",
+                  "if (pm.response.code === 409) {",
+                  "  assertErrorEnvelope(pm.response.json());",
+                  "  pm.test('Conflict code', function () { pm.expect(pm.response.json().code).to.eql('CAZZ-40904'); });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "07 - Threads (Inbox)",
+      "description": "Requires completed sync so threads exist.",
+      "item": [
+        {
+          "name": "List Threads",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/threads?page=1&limit=20&mailboxId={{mailboxId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "threads"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                },
+                {
+                  "key": "mailboxId",
+                  "value": "{{mailboxId}}"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('sessionToken')) {",
+                  "  throw new Error('Missing sessionToken.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "assertSuccessEnvelope(body);",
+                  "pm.expect(body.message).to.eql('Threads fetched successfully');",
+                  "assertPaginated(body.data);",
+                  "if (body.data.items.length === 0) {",
+                  "  console.warn('No threads yet. Wait for sync completed and re-run List Threads.');",
+                  "} else {",
+                  "  const t = body.data.items[0];",
+                  "  pm.test('Thread item shape', function () {",
+                  "    pm.expect(t.id).to.satisfy(isObjectId);",
+                  "    pm.expect(t.mailboxId).to.satisfy(isObjectId);",
+                  "    pm.expect(t.conversationId).to.be.a('string').and.not.empty;",
+                  "    pm.expect(t.latestSender.address).to.include('@');",
+                  "    pm.expect(t.messageCount).to.be.at.least(1);",
+                  "  });",
+                  "  pm.collectionVariables.set('threadId', t.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Thread",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/threads/{{threadId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "threads",
+                "{{threadId}}"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('threadId')) {",
+                  "  throw new Error('Missing threadId. Run List Threads after sync completes.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "assertSuccessEnvelope(body);",
+                  "pm.test('Thread detail', function () {",
+                  "  pm.expect(body.message).to.eql('Thread fetched successfully');",
+                  "  pm.expect(body.data.id).to.eql(pm.collectionVariables.get('threadId'));",
+                  "  pm.expect(body.data).to.include.keys('latestSubject', 'latestSnippet', 'messageCount', 'unreadCount');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List Thread Messages",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/threads/{{threadId}}/messages?page=1&limit=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "threads",
+                "{{threadId}}",
+                "messages"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1"
+                },
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('threadId')) {",
+                  "  throw new Error('Missing threadId.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.message).to.eql('Thread messages fetched successfully');",
+                  "assertPaginated(body.data);",
+                  "if (body.data.items.length > 0) {",
+                  "  const m = body.data.items[0];",
+                  "  pm.test('Message row has no body', function () {",
+                  "    pm.expect(m.id).to.satisfy(isObjectId);",
+                  "    pm.expect(m.bodyHtml).to.eql(undefined);",
+                  "    pm.expect(m.bodyText).to.eql(undefined);",
+                  "  });",
+                  "  pm.collectionVariables.set('emailId', m.id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "08 - Email Detail",
+      "description": "Lazy body fetch may take several seconds on first open.",
+      "item": [
+        {
+          "name": "Get Email Detail (Lazy Body)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/emails/{{emailId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "emails",
+                "{{emailId}}"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('emailId')) {",
+                  "  throw new Error('Missing emailId. Run List Thread Messages first.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Status 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "assertSuccessEnvelope(body);",
+                  "pm.test('Email detail with cached body', function () {",
+                  "  pm.expect(body.message).to.eql('Email details fetched successfully');",
+                  "  pm.expect(body.data.id).to.eql(pm.collectionVariables.get('emailId'));",
+                  "  pm.expect(body.data.bodyFetchedAt).to.be.a('string');",
+                  "  pm.expect(body.data.attachments).to.be.an('array');",
+                  "  pm.expect(body.data.bodyHtml || body.data.bodyText).to.be.ok;",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get Email Detail Cached (Second Call)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/emails/{{emailId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "emails",
+                "{{emailId}}"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('emailId')) {",
+                  "  throw new Error('Missing emailId.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Cached 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Still has bodyFetchedAt', function () {",
+                  "  pm.expect(pm.response.json().data.bodyFetchedAt).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "09 - Negative Cases",
+      "description": "Validation and ownership edge cases.",
+      "item": [
+        {
+          "name": "Sync Unowned Mailbox (404)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/mailboxes/000000000000000000000000/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "mailboxes",
+                "000000000000000000000000",
+                "sync"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.variables.set('expectError', '1');",
+                  "pm.test('404', function () { pm.response.to.have.status(404); });",
+                  "pm.test('Code', function () { pm.expect(pm.response.json().code).to.eql('CAZZ-40401'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sync Invalid Mailbox ID (400)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/mailboxes/not-a-valid-id/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "mailboxes",
+                "not-a-valid-id",
+                "sync"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.variables.set('expectError', '1');",
+                  "pm.test('400', function () { pm.response.to.have.status(400); });",
+                  "pm.test('Code', function () { pm.expect(pm.response.json().code).to.eql('CAZZ-40002'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown Thread (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/threads/000000000000000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "threads",
+                "000000000000000000000000"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.variables.set('expectError', '1');",
+                  "pm.test('404', function () { pm.response.to.have.status(404); });",
+                  "pm.test('Code', function () { pm.expect(pm.response.json().code).to.eql('CAZZ-40402'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown Email (404)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/emails/000000000000000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "emails",
+                "000000000000000000000000"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.variables.set('expectError', '1');",
+                  "pm.test('404', function () { pm.response.to.have.status(404); });",
+                  "pm.test('Code', function () { pm.expect(pm.response.json().code).to.eql('CAZZ-40403'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid Thread Pagination (400)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/threads?page=0&limit=200",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "threads"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "limit",
+                  "value": "200"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.variables.set('expectError', '1');",
+                  "pm.test('400', function () { pm.response.to.have.status(400); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown Route (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/does-not-exist",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "does-not-exist"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.variables.set('expectError', '1');",
+                  "pm.test('404', function () { pm.response.to.have.status(404); });",
+                  "pm.test('Code', function () { pm.expect(pm.response.json().code).to.eql('CAZZ-40400'); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "10 - Cleanup (optional / destructive)",
+      "description": "Run last only when you intend to disconnect the mailbox and clear the session.",
+      "item": [
+        {
+          "name": "Disconnect Mailbox",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/mailboxes/{{mailboxId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "mailboxes",
+                "{{mailboxId}}"
+              ]
+            },
+            "description": "DESTRUCTIVE: deletes connected_account. Do not run before sync/inbox tests."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.collectionVariables.get('mailboxId')) {",
+                  "  throw new Error('Missing mailboxId.');",
+                  "}",
+                  "if (!pm.collectionVariables.get('sessionToken')) {",
+                  "  throw new Error('Missing sessionToken.');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Disconnect 200', function () { pm.response.to.have.status(200); });",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.message).to.eql('Connected account disconnected successfully');",
+                  "pm.expect(body.data).to.eql(null);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.test('Logout 200', function () { pm.response.to.have.status(200); });",
+                  "assertSuccessEnvelope(pm.response.json());",
+                  "pm.test('Message', function () {",
+                  "  pm.expect(pm.response.json().message).to.eql('Logout successful');",
+                  "});",
+                  "pm.collectionVariables.unset('sessionToken');"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify Logged Out",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "cazz_token={{sessionToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "me"
+              ]
+            },
+            "description": ""
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "function getSetCookies() {\n  return pm.response.headers\n    .all()\n    .filter(function (h) { return h.key.toLowerCase() === 'set-cookie'; })\n    .map(function (h) { return h.value; })\n    .join('\\n');\n}\n\nfunction extractCookieValue(cookieName) {\n  const match = getSetCookies().match(new RegExp(cookieName + '=([^;]+)'));\n  return match ? decodeURIComponent(match[1]) : null;\n}\n\nfunction assertSuccessEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.success).to.eql(true);\n  pm.expect(body.message).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n  pm.expect(body.data).to.not.equal(undefined);\n}\n\nfunction assertErrorEnvelope(body) {\n  pm.expect(body).to.be.an('object');\n  pm.expect(body.code).to.be.a('string').and.match(/^CAZZ-/);\n  pm.expect(body.description).to.be.a('string').and.not.empty;\n  pm.expect(body.timestamp).to.be.a('string');\n}\n\nfunction assertPaginated(data) {\n  pm.expect(data).to.be.an('object');\n  pm.expect(data.items).to.be.an('array');\n  pm.expect(data.page).to.be.a('number').and.at.least(1);\n  pm.expect(data.limit).to.be.a('number').and.at.least(1);\n  pm.expect(data.total).to.be.a('number').and.at.least(0);\n  pm.expect(data.totalPages).to.be.a('number').and.at.least(0);\n}\n\nfunction isObjectId(value) {\n  return typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);\n}\n\n/**\n * Prefer Set-Cookie cazz_oauth_state, fall back to Location ?state=.\n * Stores authorization URL + state collection variables.\n */\nfunction captureOAuthStart(providerHost, stateVar, urlVar) {\n  const location = pm.response.headers.get('Location') || '';\n  pm.expect(location).to.be.a('string').and.not.empty;\n  pm.expect(location).to.include(providerHost);\n\n  const cookieState = extractCookieValue('cazz_oauth_state');\n  const locationStateMatch = location.match(/[?&]state=([^&]+)/);\n  const locationState = locationStateMatch\n    ? decodeURIComponent(locationStateMatch[1])\n    : null;\n\n  const state = cookieState || locationState;\n  pm.expect(state, 'OAuth state from Set-Cookie or Location').to.not.eql(null);\n\n  if (cookieState && locationState) {\n    pm.expect(cookieState).to.eql(locationState);\n  }\n\n  pm.collectionVariables.set(stateVar, state);\n  pm.collectionVariables.set(urlVar, location);\n  console.log('Open this URL in a browser to consent:');\n  console.log(location);\n}\n\nfunction captureAuthToken() {\n  const token = extractCookieValue('cazz_token');\n  pm.expect(token, 'cazz_token Set-Cookie').to.not.eql(null);\n  pm.collectionVariables.set('sessionToken', token);\n  return token;\n}\n\nfunction requireVar(name, hint) {\n  const value = pm.collectionVariables.get(name);\n  if (!value) {\n    throw new Error('Missing collection variable \"' + name + '\". ' + (hint || ''));\n  }\n  return value;\n}",
+                  "pm.variables.set('expectError', '1');",
+                  "pm.test('Me rejected after logout', function () {",
+                  "  pm.expect([401]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

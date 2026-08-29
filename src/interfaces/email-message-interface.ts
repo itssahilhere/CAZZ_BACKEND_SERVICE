@@ -1,4 +1,6 @@
 import { Types } from 'mongoose';
+import { EmailImportance } from '../types/enums';
+import { EmailAttachment } from './email-attachment-interface';
 
 /**
  * Normalized email participant (sender/recipient).
@@ -22,7 +24,8 @@ export interface EmailHeaders {
 }
 
 /**
- * EmailMessage stores synced email metadata (body deferred).
+ * EmailMessage stores synced email metadata.
+ * Full body fields are populated lazily on first open, not during sync.
  * For Microsoft Graph, request immutable IDs so providerMessageId stays stable.
  */
 export interface EmailMessage {
@@ -37,12 +40,19 @@ export interface EmailMessage {
   cc: EmailParticipant[];
   bcc: EmailParticipant[];
   snippet: string;
+  bodyPreview?: string;
   receivedAt: Date;
   labelIds: string[];
   folderId?: string;
   isRead: boolean;
+  starred: boolean;
+  importance: EmailImportance;
   hasAttachments: boolean;
   headers: EmailHeaders;
+  attachments: EmailAttachment[];
+  bodyHtml?: string;
+  bodyText?: string;
+  bodyFetchedAt?: Date;
   isDeleted: boolean;
   deletedAt?: Date;
   createdAt: Date;
@@ -50,7 +60,7 @@ export interface EmailMessage {
 }
 
 /**
- * Input for creating/upserting an email message.
+ * Input for creating/upserting an email message (metadata only).
  */
 export interface EmailMessageCreate {
   userId: Types.ObjectId;
@@ -63,22 +73,31 @@ export interface EmailMessageCreate {
   cc?: EmailParticipant[];
   bcc?: EmailParticipant[];
   snippet?: string;
+  bodyPreview?: string;
   receivedAt: Date;
   labelIds?: string[];
   folderId?: string;
   isRead?: boolean;
+  starred?: boolean;
+  importance?: EmailImportance;
   hasAttachments?: boolean;
   headers?: EmailHeaders;
 }
 
 /**
- * Fields that can be updated during incremental sync.
+ * Fields that can be updated during incremental sync or lazy body fetch.
  */
 export interface EmailMessageUpdate {
   subject?: string;
   labelIds?: string[];
   folderId?: string;
   isRead?: boolean;
+  starred?: boolean;
+  importance?: EmailImportance;
   isDeleted?: boolean;
   deletedAt?: Date;
+  attachments?: EmailAttachment[];
+  bodyHtml?: string;
+  bodyText?: string;
+  bodyFetchedAt?: Date;
 }

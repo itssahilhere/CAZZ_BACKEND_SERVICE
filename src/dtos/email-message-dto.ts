@@ -1,5 +1,6 @@
 import { Expose, Type } from 'class-transformer';
 import { BaseDto } from './base-dto';
+import { EmailImportance } from '../types/enums';
 
 export class EmailParticipantDto {
   @Expose()
@@ -71,6 +72,9 @@ export class EmailMessageResponseDto extends BaseDto {
   snippet!: string;
 
   @Expose()
+  bodyPreview?: string;
+
+  @Expose()
   @Type(() => Date)
   receivedAt!: Date;
 
@@ -82,6 +86,12 @@ export class EmailMessageResponseDto extends BaseDto {
 
   @Expose()
   isRead!: boolean;
+
+  @Expose()
+  starred!: boolean;
+
+  @Expose()
+  importance!: EmailImportance;
 
   @Expose()
   hasAttachments!: boolean;
